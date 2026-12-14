@@ -1,0 +1,137 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract CarPredictionMarket {
+
+    address public owner;
+    uint256 public marketCount;
+
+    struct Market {
+        string question;
+        uint256 deadline;
+        uint256 yesPool;
+        uint256 noPool;
+        bool resolved;
+        bool outcome;
+    }
+
+    mapping(uint256 => Market) public markets;
+
+    mapping(uint256 => mapping(address => uint256)) public yesBets;
+    mapping(uint256 => mapping(address => uint256)) public noBets;
+    mapping(uint256 => mapping(address => bool)) public claimed;
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    // Create a new car prediction market
+    function createMarket(
+        string memory question,
+        uint256 duration
+    ) external {
+        require(duration > 0, "Invalid duration");
+
+        marketCount++;
+
+        markets[marketCount] = Market({
+            question: question,
+            deadline: block.timestamp + duration,
+            yesPool: 0,
+            noPool: 0,
+            resolved: false,
+            outcome: false
+        });
+    }
+
+    // Bet YES
+    function betYes(uint256 id) external payable {
+        Market storage m = markets[id];
+
+        require(id > 0 && id <= marketCount, "Invalid market");
+        require(block.timestamp < m.deadline, "Market closed");
+        require(!m.resolved, "Already resolved");
+        require(msg.value > 0, "Send ETH");
+
+        yesBets[id][msg.sender] += msg.value;
+        m.yesPool += msg.value;
+    }
+
+    // Bet NO
+    function betNo(uint256 id) external payable {
+        Market storage m = markets[id];
+
+        require(id > 0 && id <= marketCount, "Invalid market");
+        require(block.timestamp < m.deadline, "Market closed");
+        require(!m.resolved, "Already resolved");
+        require(msg.value > 0, "Send ETH");
+
+        noBets[id][msg.sender] += msg.value;
+        m.noPool += msg.value;
+    }
+
+    // Admin resolves market
+    function resolveMarket(
+        uint256 id,
+        bool result
+    ) external {
+        require(msg.sender == owner, "Not owner");
+
+        Market storage m = markets[id];
+
+        require(block.timestamp >= m.deadline, "Market still active");
+        require(!m.resolved, "Already resolved");
+
+        m.resolved = true;
+        m.outcome = result;
+    }
+
+    // Winners claim rewards
+    function claimReward(uint256 id) external {
+        Market storage m = markets[id];
+
+        require(m.resolved, "Not resolved");
+        require(!claimed[id][msg.sender], "Already claimed");
+
+        claimed[id][msg.sender] = true;
+
+        uint256 winningPool = m.outcome
+            ? m.yesPool
+            : m.noPool;
+
+        uint256 userBet = m.outcome
+            ? yesBets[id][msg.sender]
+            : noBets[id][msg.sender];
+
+        uint256 reward;
+
+        if (winningPool == 0) {
+            reward = yesBets[id][msg.sender]
+                + noBets[id][msg.sender];
+        } else {
+            require(userBet > 0, "Not a winner");
+
+            reward = (
+                userBet * (m.yesPool + m.noPool)
+            ) / winningPool;
+        }
+
+        require(reward > 0, "No reward");
+
+        (bool success, ) = payable(msg.sender).call{
+            value: reward
+        }("");
+
+        require(success, "Transfer failed");
+    }
+
+    // View market information
+    function getMarket(uint256 id)
+        external
+        view
+        returns (Market memory)
+    {
+        return markets[id];
+    }
+}
